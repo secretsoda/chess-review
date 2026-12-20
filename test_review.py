@@ -62,3 +62,21 @@ class Review(unittest.TestCase):
     def test_incomplete(self):
         self.assertRaises(ValueError, r.publish, "2026-11", [], [{"url": "missing"}])
         self.assertIsNone(r.stats([])["acpl"])
+
+    @patch("review.time.sleep")
+    @patch("review.fetch")
+    def test_boundary(self, fetch, sleep):
+        g = dict(url="a", rated=True, time_class="rapid", rules="chess",
+                 end_time=1793491200)
+        fetch.side_effect = [[g], [g, dict(g, url="b", end_time=g["end_time"]+1)]]
+        self.assertEqual([x["url"] for x in r.archive_games("2026-11")], ["a", "b"])
+        self.assertEqual([c.args[0] for c in fetch.call_args_list], ["2026-10", "2026-11"])
+
+    def test_weighted_stats(self):
+        move = dict(category="mistake", loss_cp=120, missed_tactic=True)
+        good = dict(category="ok", loss_cp=0, missed_tactic=False)
+        stats = r.stats([dict(result="loss", moves=[move, {}]),
+                         dict(result="win", moves=[good, {}, good])])
+        self.assertEqual(stats["acpl"], 40)
+        self.assertEqual(stats["missed_tactics"], 1)
+        self.assertEqual(stats["results"], dict(loss=1, draw=0, win=1))

@@ -68,6 +68,17 @@ def select(games, key):
     return sorted(selected, key=lambda g: (g["end_time"], g["url"]))
 
 
+def archive_games(key):
+    # Chess.com archive boundaries can fall several hours after UTC midnight.
+    previous = month(now=datetime.strptime(key, "%Y-%m"))
+    prior = fetch(previous)
+    time.sleep(1)
+    current = fetch(key)
+    games = {g["url"]: g for g in select(prior, key)}
+    games.update({g["url"]: g for g in select(current, key)})
+    return sorted(games.values(), key=lambda g: (g["end_time"], g["url"]))
+
+
 def evaluate(engine, board, player, depth):
     if board.is_game_over():
         outcome = board.outcome()
@@ -192,7 +203,7 @@ def main():
     archive = Path("archive.json")
     if args.stage in ("all", "prepare"):
         key = month(args.month)
-        raw = select(fetch(key), key)
+        raw = archive_games(key)
         if args.stage == "all":
             publish(key, run(raw), raw)
             return
