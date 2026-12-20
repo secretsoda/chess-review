@@ -1,0 +1,97 @@
+name: Monthly chess review
+on:
+  schedule:
+    - cron: '0 3 1 * *'
+  workflow_dispatch:
+    inputs:
+      month:
+        description: Calendar month (YYYY-MM)
+        required: true
+        type: string
+  push:
+    branches: [main]
+    paths: ['.github/workflows/monthly.yml']
+permissions:
+  contents: read
+concurrency:
+  group: monthly-review-${{ inputs.month || 'previous' }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      indices: ${{ steps.archive.outputs.indices }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt && python -m unittest discover -v
+      - id: archive
+        env:
+          MONTH: ${{ inputs.month }}
+        run: |
+          indices=$(python review.py "$MONTH" --stage prepare)
+          echo "indices=$indices" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive
+          path: archive.json
+          retention-days: 3
+  analyse:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        index: ${{ fromJSON(needs.prepare.outputs.indices) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y stockfish
+          pip install -r requirements.txt
+          python review.py --stage worker --index ${{ matrix.index }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.index }}
+          path: parts/*.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+  publish:
+    needs: analyse
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          merge-multiple: true
+          path: parts
+      - run: pip install -r requirements.txt && python review.py --stage merge
+      - run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add reports/*.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish chess review for $(python -c 'import json; print(json.load(open("archive.json"))["month"])')"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
