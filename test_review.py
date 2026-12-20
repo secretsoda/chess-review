@@ -73,8 +73,9 @@ class Review(unittest.TestCase):
         self.assertEqual([c.args[0] for c in fetch.call_args_list], ["2026-10", "2026-11"])
 
     def test_weighted_stats(self):
-        move = dict(category="mistake", loss_cp=120, missed_tactic=True)
-        good = dict(category="ok", loss_cp=0, missed_tactic=False)
+        flags = dict(missed_forced_mate=False, allowed_forced_mate=False, consequential_blunder=False, already_lost=False)
+        move = dict(**flags, category="mistake", loss_cp=120, missed_tactic=True)
+        good = dict(**flags, category="ok", loss_cp=0, missed_tactic=False)
         stats = r.stats([dict(result="loss", moves=[move, {}]),
                          dict(result="win", moves=[good, {}, good])])
         self.assertEqual(stats["acpl"], 40)

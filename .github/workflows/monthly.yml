@@ -22,8 +22,8 @@ jobs:
     outputs:
       indices: ${{ steps.archive.outputs.indices }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt && python -m unittest discover -v
@@ -33,7 +33,7 @@ jobs:
         run: |
           indices=$(python review.py "$MONTH" --stage prepare)
           echo "indices=$indices" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: archive
           path: archive.json
@@ -46,11 +46,11 @@ jobs:
       matrix:
         index: ${{ fromJSON(needs.prepare.outputs.indices) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: archive
       - run: |
@@ -58,7 +58,7 @@ jobs:
           sudo apt-get install -y stockfish
           pip install -r requirements.txt
           python review.py --stage worker --index ${{ matrix.index }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: part-${{ matrix.index }}
           path: parts/*.json
@@ -71,16 +71,16 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: main
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: archive
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: part-*
           merge-multiple: true

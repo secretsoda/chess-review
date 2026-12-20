@@ -14,6 +14,8 @@ from pathlib import Path
 import chess.engine
 import chess.pgn
 
+import scoring
+
 USER = "secretsoda"
 CATEGORIES = ("inaccuracy", "mistake", "blunder")
 
@@ -93,12 +95,11 @@ def evaluate(engine, board, player, depth):
 
 
 def classify(before, after, played):
-    loss = 0 if played == before["best"] else max(0, before["cp"] - after["cp"])
+    loss = 0 if played == before["best"] else max(0, scoring.capped(before) - scoring.capped(after))
     category = ("blunder" if loss >= 200 else "mistake" if loss >= 100
                 else "inaccuracy" if loss >= 50 else "ok")
     missed = loss >= 100 and before["cp"] >= 100 and after["cp"] < 100
-    if before["mate"] is not None and before["cp"] > 0 and after["mate"] is None:
-        missed = played != before["best"]
+    missed |= scoring.mate_events(before, after, played)[0]
     return loss, category, missed
 
 
@@ -110,7 +111,7 @@ def decision(engine, board, node, player):
         before = evaluate(engine, board, player, depth)
         after = evaluate(engine, child, player, depth)
         loss, category, missed = classify(before, after, played)
-        if loss < 100 and not missed:
+        if loss < 100 and not missed and not scoring.mate_events(before, after, played)[1]:
             break
     return dict(ply=child.ply(), fen=board.fen(), played=played, uci=node.move.uci(),
                 clock_seconds=node.clock(), depth=depth, before=before, after=after,
@@ -154,15 +155,30 @@ def decisions(games):
     return [(g, m) for g in games for m in g["moves"] if "loss_cp" in m]
 
 
-def stats(games):
-    moves = [m for _, m in decisions(games)]
+def metrics(moves):
     counts = Counter(m["category"] for m in moves)
+
+    def average(key, digits=5):
+        values = [m[key] for m in moves if m.get(key) is not None]
+        return round(sum(values) / len(values), digits) if values else None
+
+    return dict(decisions=len(moves), acpl=average("loss_cp", 2),
+                errors={k: counts[k] for k in CATEGORIES},
+                missed_tactics=sum(m["missed_tactic"] for m in moves),
+                missed_forced_mates=sum(m["missed_forced_mate"] for m in moves),
+                allowed_forced_mates=sum(m["allowed_forced_mate"] for m in moves),
+                consequential_blunders=sum(m["consequential_blunder"] for m in moves),
+                already_lost_errors=sum(m["already_lost"] and m["category"] != "ok"
+                                        for m in moves),
+                avg_win_probability_loss=average("win_probability_loss"),
+                avg_expected_score_loss=average("expected_score_loss"),
+                avg_time_spent_seconds=average("time_spent_seconds", 2))
+
+
+def stats(games):
     return dict(games=len(games), results={k: sum(g["result"] == k for g in games)
                                          for k in ("win", "draw", "loss")},
-                decisions=len(moves),
-                acpl=round(sum(m["loss_cp"] for m in moves)/len(moves), 2) if moves else None,
-                errors={k: counts[k] for k in CATEGORIES},
-                missed_tactics=sum(m["missed_tactic"] for m in moves))
+                **metrics([m for _, m in decisions(games)]))
 
 
 def write(path, data):
@@ -175,18 +191,19 @@ def write(path, data):
 def publish(key, games, raw):
     if [g["url"] for g in games] != [g["url"] for g in raw]:
         raise ValueError("Incomplete analysis")
+    for g, source in zip(games, raw):
+        scoring.add_context(g, source.get("time_control"))
     ratings = [g["rating"] for g in games]
-    summary = dict(month=key, player=USER, overall=stats(games),
+    summary = dict(month=key, schema_version=2, wdl_model=scoring.MODEL,
+                   by_phase={phase: metrics([m for _, m in decisions(games) if m["phase"] == phase])
+                             for phase in scoring.PHASES},
+                   player=USER, overall=stats(games),
                    rating_change=ratings[-1]-ratings[0] if ratings else None,
                    rating_progression=ratings)
     for field in ("color", "opening"):
         summary["by_"+field] = {k: stats([g for g in games if g[field] == k])
                                 for k in sorted({g[field] for g in games})}
-    ranked = sorted(decisions(games), key=lambda pair: -pair[1]["loss_cp"])
-    examples = [dict(url=g["url"], ply=m["ply"], fen=m["fen"], played=m["played"],
-                     best=m["before"]["best"], loss_cp=m["loss_cp"],
-                     missed_tactic=m["missed_tactic"], line=m["before"]["pv"][:6])
-                for g, m in ranked if m["loss_cp"] >= 50][:5]
+    examples = scoring.examples(decisions(games))
     write(Path(f"reports/{key}.json"), dict(**summary, games=games))
     openings = summary.pop("by_opening")
     summary["top_openings"] = dict(sorted(openings.items(), key=lambda x: -x[1]["games"])[:5])
